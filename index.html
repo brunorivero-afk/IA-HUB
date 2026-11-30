@@ -1824,7 +1824,7 @@ async function _entrarComSessao(){
   const u=users.find(x=>x.id===+soc.user_id);
   if(!u){_loginErro('Seu cadastro de sócio não foi encontrado nos dados.');return false;}
   currentUser=u;
-  _limpezaDadosV1();_migrarEtapasV2();_migrarProdutoIAHub();_ligarPortfolioProdutos();_migrarGruPagSemBanco();_resgatarContatosLocais();
+  _limpezaDadosV1();_migrarEtapasV2();_migrarProdutoIAHub();_ligarPortfolioProdutos();_migrarGruPagSemBanco();_resgatarContatosLocais();_limparPortfolioDuplicados();
   setupMain();showScreen('main');showTab('rede');_lembreteLogin();
   _vigiarVersao();
   return true;
@@ -4673,6 +4673,46 @@ function _migrarProdutoIAHub(){
   config.produtoIAHub=new Date().toISOString();
   saveData();
   if(q)setTimeout(()=>showToast(`🏷 Produto "IA Hub" criado na matriz e ${q} card(s) ligados a ele`),3000);
+}
+
+// Limpeza one-shot: remove duplicatas de Portfólio criadas pela migração automática (nov/2026)
+function _limparPortfolioDuplicados(){
+  if(config.portfolioLimpoV1)return;
+  const MANTER=[
+    'Sicoob RJ','Grupag','BIdaTX Revisão de Créditos Tributários',
+    'BIdaTX Transação Tributária','BIdaTX Consultoria Reforma Tributária',
+    'Hub Energia','Empréstimo Grupag','Novos Negócios (intermediação)',
+  ];
+  function norm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ').trim();}
+  const winners={},loserIds=new Set(),loserProds=new Set();
+  MANTER.forEach(nome=>{
+    const mn=norm(nome);
+    const matches=portfolio.filter(p=>{const pn=norm(p.nome);return pn===mn||pn.includes(mn)||mn.includes(pn);});
+    if(!matches.length)return;
+    matches.sort((a,b)=>{
+      const na=negocios.filter(n=>n.portafolioId===a.id||n.configProdutoId===a.produtoId).length;
+      const nb=negocios.filter(n=>n.portafolioId===b.id||n.configProdutoId===b.produtoId).length;
+      return nb-na;
+    });
+    winners[nome]=matches[0];
+    matches.slice(1).forEach(p=>{loserIds.add(p.id);if(p.produtoId)loserProds.add(p.produtoId);});
+  });
+  const winnerIds=new Set(Object.values(winners).map(c=>c.id));
+  portfolio.forEach(p=>{if(!winnerIds.has(p.id)&&!loserIds.has(p.id)){loserIds.add(p.id);if(p.produtoId)loserProds.add(p.produtoId);}});
+  negocios.forEach(neg=>{
+    const portOut=loserIds.has(neg.portafolioId);
+    const prodOut=neg.configProdutoId&&loserProds.has(neg.configProdutoId);
+    if(!portOut&&!prodOut)return;
+    const loser=portfolio.find(p=>p.id===neg.portafolioId)||portfolio.find(p=>p.produtoId===neg.configProdutoId&&loserIds.has(p.id));
+    if(!loser)return;
+    let w=Object.values(winners).find(x=>x.produtoId===loser.produtoId);
+    if(!w)w=Object.values(winners).find(x=>norm(x.nome).includes(norm(loser.nome))||norm(loser.nome).includes(norm(x.nome)));
+    if(!w)return;
+    if(portOut)neg.portafolioId=w.id;
+    if(prodOut)neg.configProdutoId=w.produtoId;
+  });
+  portfolio.splice(0,portfolio.length,...portfolio.filter(p=>!loserIds.has(p.id)));
+  config.portfolioLimpoV1=new Date().toISOString();
 }
 
 // GruPag: o valor lançado já é o que entra na BIdaTX (não há metade do banco, como no Sicoob).
