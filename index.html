@@ -1070,6 +1070,7 @@ button.btn-sm{padding:4px 10px;font-size:11px;}
       <div><label>Comissão Negociada (%)</label><input id="port-comissao" type="number" min="0" max="100" placeholder="ex: 10"></div>
       <div style="grid-column:1/-1"><label>Responsável Principal</label><select id="port-resp" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:8px;font-size:13px"></select></div>
       <div style="grid-column:1/-1"><label>Cliente Ideal</label><textarea id="port-cliente-ideal" placeholder="Descreva quem este negócio serve — segmento, porte, perfil. Alimenta o match de Sinergias." style="width:100%;height:70px;padding:8px;border:1px solid #ddd;border-radius:8px;font-size:13px;resize:vertical"></textarea></div>
+      <div style="grid-column:1/-1;font-size:11px;color:#0F6E56;background:#f0faf4;border-radius:7px;padding:7px 10px">🔗 Este card aparece como opção de <b>Produto / Serviço</b> no Novo Negócio do Pipeline.</div>
       <div style="grid-column:1/-1"><label>Descrição do Negócio</label><textarea id="port-desc" placeholder="O que é, como funciona, modelo de receita, condições…" style="width:100%;height:70px;padding:8px;border:1px solid #ddd;border-radius:8px;font-size:13px;resize:vertical"></textarea></div>
     </div>
     <div class="modal-footer" style="display:flex;justify-content:space-between;margin-top:18px">
@@ -1823,7 +1824,7 @@ async function _entrarComSessao(){
   const u=users.find(x=>x.id===+soc.user_id);
   if(!u){_loginErro('Seu cadastro de sócio não foi encontrado nos dados.');return false;}
   currentUser=u;
-  _limpezaDadosV1();_migrarEtapasV2();_migrarProdutoIAHub();_migrarGruPagSemBanco();_resgatarContatosLocais();
+  _limpezaDadosV1();_migrarEtapasV2();_migrarProdutoIAHub();_ligarPortfolioProdutos();_migrarGruPagSemBanco();_resgatarContatosLocais();
   setupMain();showScreen('main');showTab('rede');_lembreteLogin();
   _vigiarVersao();
   return true;
@@ -2664,7 +2665,7 @@ function exportarPortfolioPDF(){
   const hoje=new Date();const dataHoje=`${hoje.getDate().toString().padStart(2,'0')}/${mn[hoje.getMonth()]}/${hoje.getFullYear()}`;
   const rows=portfolio.map(p=>{
     const resp=p.responsavelId?users.find(u=>u.id===p.responsavelId):null;
-    const ativos=negocios.filter(n=>n.portafolioId===p.id&&n.status!=='Perdido').length;
+    const ativos=negocios.filter(n=>_negNoPort(n,p)&&n.status!=='Perdido').length;
     const tipoCor={'Próprio':'#0a1628','Sócio':'#1e40af','Rede':'#065f46'}[p.tipo]||'#64748b';
     return`<tr>
       <td style="font-weight:600;color:#0a1628">${p.nome||'—'}</td>
@@ -3151,7 +3152,7 @@ function _renderPortfolioView(){
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px">
         ${portfolio.slice().sort((a,b)=>(_PORT_ORDEM[a.tipo]??9)-(_PORT_ORDEM[b.tipo]??9)||String(a.nome).localeCompare(String(b.nome),'pt-BR')).map(p=>{
           const resp=p.responsavelId?users.find(u=>u.id===p.responsavelId):null;
-          const clientes=negocios.filter(n=>n.portafolioId===p.id);
+          const clientes=negocios.filter(n=>_negNoPort(n,p));
           const ativos=clientes.filter(n=>!NEG_FECHADAS.includes(n.status)&&n.status!=='Perdido').length;
           return`<div class="port-card" onclick="openPortModal(${p.id})">
             <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
@@ -3477,9 +3478,9 @@ function _impPessoas(cell,preferSocio){
 }
 function _impProdutoPorTexto(h){
   const n=_impNorm(h);
-  const exato=config.comissoes.find(c=>_impNorm(c.produto)===n);if(exato)return exato.id;
+  const exato=_prodAtivos().find(c=>_impNorm(c.produto)===n);if(exato)return exato.id;
   const regras=[['consult',/consult/i],['passiv',/passiv/i],['tribut',/revis.*cr[eé]dit/i],['sicoob',/sicoob/i],['grupag',/grupag/i],['energia',/energia/i],['agua',/[aá]gua/i],['contab',/contab/i],['bpo',/bpo/i],['vgv',/vgv/i],['consult',/consult/i]];
-  for(const [k,re] of regras)if(n.includes(k)){const p=config.comissoes.find(c=>re.test(c.produto));if(p)return p.id;}
+  for(const [k,re] of regras)if(n.includes(k)){const p=_prodAtivos().find(c=>re.test(c.produto));if(p)return p.id;}
   return 'outro';
 }
 function _impPapelPorTexto(h,col,linhas){
@@ -3529,7 +3530,7 @@ async function _impLer(file){
 // Modelo pronto: as colunas de produto saem da matriz atual, então o modelo nunca fica velho
 async function _impBaixarModelo(){
   try{await _impLoadXLSX();}catch(e){alert(e.message);return;}
-  const prods=config.comissoes.map(p=>p.produto);
+  const prods=_prodAtivos().map(p=>p.produto);
   const cab=['Cliente','CNPJ','Sócio(s)','Rede',...prods,'Outro produto','Valor estimado','Etapa','Observações'];
   const ex=['Empresa Exemplo Ltda','00.000.000/0001-00','Bruno','Nome da pessoa / outra pessoa',...prods.map((p,i)=>i<2?'x':''),'','15000','Prospecção','Apague esta linha de exemplo'];
   const ws=XLSX.utils.aoa_to_sheet([cab,ex]);
@@ -3610,7 +3611,7 @@ function _impNegociosDe(pv){
 function _impRender(){
   const pv=_impPrevia(),negs=_impNegociosDe(pv);
   const novosNegs=negs.filter(x=>!x.dup);
-  const opProd=sel=>config.comissoes.map(p=>`<option value="${p.id}" ${sel===p.id?'selected':''}>${esc(p.produto)}</option>`).join('')+`<option value="outro" ${sel==='outro'?'selected':''}>Outro (usa o nome da coluna)</option>`;
+  const opProd=sel=>_prodAtivos().map(p=>`<option value="${p.id}" ${sel===p.id?'selected':''}>${esc(p.produto)}</option>`).join('')+`<option value="outro" ${sel==='outro'?'selected':''}>Outro (usa o nome da coluna)</option>`;
   const nomeP=p=>p.user?`<span class="imp-ok">${esc(p.user.nome.split(' ')[0])}</span>`:`<span class="imp-novo">${esc(p.nome)} (novo)</span>`;
   const semSocio=pv.linhas.filter(r=>!r.socios.length).length;
   const pessoasOpc=users.filter(u=>u.perfil!=='Operador').sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
@@ -3960,19 +3961,29 @@ function savePort(){
     clienteIdeal:document.getElementById('port-cliente-ideal').value.trim(),
     descricao:document.getElementById('port-desc').value.trim(),
   };
+  let card;
   if(_portEditId){
     const i=portfolio.findIndex(x=>x.id===_portEditId);
-    portfolio[i]={...portfolio[i],...obj};
+    const comissaoAntes=portfolio[i].comissaoNegociada;
+    portfolio[i]={...portfolio[i],...obj};card=portfolio[i];
+    _portSincProduto(card,comissaoAntes!==obj.comissaoNegociada);
   } else {
-    portfolio.push({...obj,id:Date.now(),criado:new Date().toLocaleDateString('pt-BR')});
+    card={...obj,id:Date.now(),criado:new Date().toLocaleDateString('pt-BR')};
+    portfolio.push(card);
+    _portSincProduto(card,true);
   }
   closeOv('ov-port');saveData();renderPipeline();
+  showToast('Card salvo · já aparece como opção no Novo Negócio');
 }
 function removePort(id){
-  const tem=negocios.some(n=>n.portafolioId===id);
+  const cardRm=portfolio.find(p=>p.id===id);
+  const tem=negocios.some(n=>_negNoPort(n,cardRm||{id}));
   if(tem&&!confirm('Este negócio tem clientes vinculados. Remover mesmo assim?'))return;
   if(!tem&&!confirm('Remover este negócio do portfólio?'))return;
   portfolio=portfolio.filter(p=>p.id!==id);
+  // A opção some do Novo Negócio; o produto fica guardado (arquivado) para os negócios e comissões antigos
+  const prodRm=cardRm&&cardRm.produtoId?config.comissoes.find(c=>c.id===cardRm.produtoId):null;
+  if(prodRm)prodRm.arquivado=true;
   closeOv('ov-port');saveData();renderPipeline();
 }
 
@@ -3991,15 +4002,25 @@ function selectNegTipo(tipo){
 function _renderNegProdChips(selectedId){
   const wrap=document.getElementById('neg-prod-chips');
   if(!wrap)return;
-  const chips=config.comissoes.map(p=>{
-    const emp=_cfgEmpresa(p.empresaId);
-    const sel=selectedId===p.id;
-    return `<button type="button" onclick="selectNegProd(${p.id})"
+  // As opções saem do Portfólio: cada card do portfólio é uma opção, ligada ao produto da matriz de comissão.
+  const cards=portfolio.filter(p=>p.produtoId&&config.comissoes.some(c=>c.id===p.produtoId))
+    .slice().sort((a,b)=>(_PORT_ORDEM[a.tipo]??9)-(_PORT_ORDEM[b.tipo]??9)||String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+  const itens=cards.map(p=>({id:p.produtoId,rotulo:p.nome,prod:config.comissoes.find(c=>c.id===p.produtoId)}));
+  // Negócio antigo com produto que saiu do portfólio: continua aparecendo marcado, só para ele
+  if(selectedId&&selectedId!=='outro'&&!itens.some(i=>i.id===selectedId)){
+    const prod=config.comissoes.find(c=>c.id===selectedId);
+    if(prod)itens.push({id:prod.id,rotulo:prod.produto+' (fora do portfólio)',prod});
+  }
+  const chips=itens.map(({id,rotulo,prod})=>{
+    const emp=_cfgEmpresa(prod.empresaId);
+    const sel=selectedId===id;
+    return `<button type="button" onclick="selectNegProd(${id})"
       style="padding:7px 13px;border-radius:20px;border:2px solid ${sel?emp.cor:'#d1d5db'};
       background:${sel?emp.cor+'18':'transparent'};color:${sel?emp.cor:'#374151'};
       font-size:12px;font-weight:${sel?700:500};cursor:pointer;transition:all .15s;white-space:nowrap">
-      ${esc(p.produto)}</button>`;
+      ${esc(rotulo)}</button>`;
   });
+  if(!cards.length)chips.unshift(`<div style="width:100%;font-size:12px;color:#92400e;background:#fef9e7;border:1px solid #f59e0b44;border-radius:7px;padding:8px 10px">Nenhum card no Portfólio ainda. Crie em <b>Pipeline → Portfólio</b> e ele aparece aqui.</div>`);
   chips.push(`<button type="button" onclick="selectNegProd('outro')"
     style="padding:7px 13px;border-radius:20px;border:2px solid ${selectedId==='outro'?'#d97706':'#d1d5db'};
     background:${selectedId==='outro'?'#fef3c7':'transparent'};color:${selectedId==='outro'?'#92400e':'#374151'};
@@ -4165,7 +4186,7 @@ function openNegModal(id){
   const origSorted=users.filter(u=>u.perfil!=='Operador'&&(u.perfil!=='Contato'||(n&&u.id===n.originadorId))).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'));
   selOrig.innerHTML=origSorted.map(u=>`<option value="${u.id}">${u.nome}${u.id===currentUser?.id?' (você)':''}</option>`).join('');
   // chips de produto
-  const prodId=n?(n.configProdutoId||n.portafolioId||null):null;
+  const prodId=n?(n.configProdutoId||((portfolio.find(p=>p.id===n.portafolioId)||{}).produtoId)||null):null;
   const outroDesc=n&&!prodId&&n.produtoOutro?n.produtoOutro:null;
   _negProdSelecionado=outroDesc?'outro':(prodId||null);
   _renderNegProdChips(_negProdSelecionado);
@@ -4265,6 +4286,7 @@ function saveNeg(){
   if(_negEspelho(espelho)){// o que vem do BIDATX não muda por aqui, mesmo que o formulário seja manipulado
     obj.titulo=espelho.titulo;obj.tipo=espelho.tipo;obj.configProdutoId=espelho.configProdutoId;obj.produtoOutro=espelho.produtoOutro;obj.status=espelho.status;
   }
+  {const card=_portDoProd(obj.configProdutoId);obj.portafolioId=card?card.id:null;}
   obj.atualizadoEm=new Date().toISOString();
   if(NEG_FECHADAS.includes(obj.status)&&!(_negEditId&&negocios.find(x=>x.id===_negEditId)?.fechadoEm)){
     obj.fechadoEm=new Date().toISOString().slice(0,10);
@@ -4593,6 +4615,49 @@ function _migrarEtapasV2(){
   config.etapasV2=new Date().toISOString();
   saveData();
   if(q)setTimeout(()=>showToast(`🔄 ${q} negócio(s) de "Negociação" agora estão em "Proposta"`),2000);
+}
+
+// ===================== PORTFÓLIO ⇄ NOVO NEGÓCIO (pedido 27/11/2026) =====================
+// Cada card do Portfólio é uma opção de "Produto / Serviço" no Novo Negócio.
+// O card guarda produtoId = o produto da matriz de comissão, que continua com taxa, split e regras.
+function _prodAtivos(){return config.comissoes.filter(c=>!c.arquivado);}
+function _portDoProd(prodId){return prodId&&prodId!=='outro'?portfolio.find(p=>p.produtoId===prodId)||null:null;}
+function _negNoPort(n,p){return !!p&&(n.portafolioId===p.id||(!!p.produtoId&&n.configProdutoId===p.produtoId));}
+// Cria ou atualiza o produto da matriz ligado ao card. O nome sempre acompanha o card;
+// a taxa só muda quando a comissão do card é preenchida/alterada.
+function _portSincProduto(card,comissaoMudou){
+  let prod=card.produtoId?config.comissoes.find(c=>c.id===card.produtoId):null;
+  if(!prod){
+    const empId=card.tipo==='Rede'?(config.empresas.find(e=>/ia\s*hub/i.test(e.nome))||config.empresas[0]||{}).id:(config.empresas[0]||{}).id;
+    prod={id:Date.now()+Math.floor(Math.random()*1000)+7,produto:card.nome,empresaId:empId||1,taxa:card.comissaoNegociada||null,taxaBase:'comissionamento recebido',splitInterno:'',obs:card.descricao||''};
+    config.comissoes.push(prod);
+    card.produtoId=prod.id;
+  }
+  prod.produto=card.nome;
+  prod.arquivado=false;
+  if(comissaoMudou&&card.comissaoNegociada)prod.taxa=card.comissaoNegociada;
+}
+// Roda 1 vez: liga o que já existe. Produto sem card ganha card; card sem produto ganha produto.
+function _ligarPortfolioProdutos(){
+  if(config.portfolioLigadoV1)return;
+  let base=Date.now(),criados=0,ligados=0;
+  const usados=new Set(portfolio.map(p=>p.produtoId).filter(Boolean));
+  config.comissoes.filter(c=>!c.arquivado).forEach(c=>{
+    if(usados.has(c.id))return;
+    const mesmo=portfolio.find(p=>!p.produtoId&&_impNorm(p.nome)===_impNorm(c.produto));
+    if(mesmo){mesmo.produtoId=c.id;usados.add(c.id);ligados++;return;}
+    portfolio.push({id:base++,nome:c.produto,cnpj:'',razaoSocial:'',nomeContato:'',tipo:'Próprio',comissaoNegociada:c.taxa||0,responsavelId:null,clienteIdeal:'',descricao:c.obs||'',produtoId:c.id,criado:new Date().toLocaleDateString('pt-BR')});
+    usados.add(c.id);criados++;
+  });
+  portfolio.filter(p=>!p.produtoId).forEach(p=>{_portSincProduto(p,true);ligados++;});
+  // Negócios: quem tinha só o card ganha o produto; quem tinha só o produto ganha o card
+  negocios.forEach(n=>{
+    if(!n.configProdutoId&&n.portafolioId){const p=portfolio.find(x=>x.id===n.portafolioId);if(p&&p.produtoId&&!n.produtoOutro)n.configProdutoId=p.produtoId;}
+    if(n.configProdutoId&&!n.portafolioId){const p=_portDoProd(n.configProdutoId);if(p)n.portafolioId=p.id;}
+  });
+  config.portfolioLigadoV1=new Date().toISOString();
+  saveData();
+  if(criados||ligados)setTimeout(()=>showToast(`🔗 Portfólio ligado ao Novo Negócio: ${criados} card(s) criado(s), ${ligados} ligado(s)`),3500);
 }
 
 // Produto "IA Hub" (pedido 05/11/2026): entra na matriz e recebe os cards importados como "IA Hub". Roda 1 vez.
@@ -5037,6 +5102,7 @@ function renderConfig(){
     </div>`).join('');
 
   const matrizHtml=config.comissoes.map((c,i)=>{
+    if(c.arquivado)return'';
     const emp=_cfgEmpresa(c.empresaId);
     const selEmpresas=config.empresas.map(e=>`<option value="${e.id}"${e.id===c.empresaId?' selected':''}>${e.nome}</option>`).join('');
     return`<div style="border-bottom:1px solid #f0ede8;padding:12px">
@@ -5105,17 +5171,23 @@ function renderConfig(){
 }
 
 function removeConfigProduto(idx){
-  if(!confirm('Remover este produto da matriz?'))return;
-  config.comissoes.splice(idx,1);
+  const prod=config.comissoes[idx];
+  const usado=negocios.some(n=>n.configProdutoId===prod.id)||pagamentos.some(p=>p.configProdutoId===prod.id);
+  if(!confirm('Remover este produto da matriz?\n\nO card dele no Portfólio também sai, e ele deixa de aparecer no Novo Negócio.'))return;
+  portfolio=portfolio.filter(p=>p.produtoId!==prod.id);
+  if(usado)prod.arquivado=true;// negócios antigos continuam mostrando o produto
+  else config.comissoes.splice(idx,1);
   saveData();renderConfig();
 }
 
 function addConfigProduto(){
   const nome=prompt('Nome do produto ou combinado:');if(!nome||!nome.trim())return;
   const empIdx=config.empresas.findIndex(e=>true);
-  config.comissoes.push({id:Date.now(),produto:nome.trim(),empresaId:config.empresas[0]?.id||1,taxa:null,taxaBase:'comissionamento recebido',splitInterno:'',obs:''});
+  const novoProd={id:Date.now(),produto:nome.trim(),empresaId:config.empresas[0]?.id||1,taxa:null,taxaBase:'comissionamento recebido',splitInterno:'',obs:''};
+  config.comissoes.push(novoProd);
+  portfolio.push({id:Date.now()+1,nome:novoProd.produto,cnpj:'',razaoSocial:'',nomeContato:'',tipo:'Próprio',comissaoNegociada:0,responsavelId:null,clienteIdeal:'',descricao:'',produtoId:novoProd.id,criado:new Date().toLocaleDateString('pt-BR')});
   saveData();renderConfig();
-  showToast('Produto adicionado à matriz!');
+  showToast('Produto adicionado à matriz e ao Portfólio!');
 }
 
 function editConfigEmpresa(idx){
