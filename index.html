@@ -1824,7 +1824,7 @@ async function _entrarComSessao(){
   const u=users.find(x=>x.id===+soc.user_id);
   if(!u){_loginErro('Seu cadastro de sócio não foi encontrado nos dados.');return false;}
   currentUser=u;
-  _limpezaDadosV1();_migrarEtapasV2();_migrarProdutoIAHub();_ligarPortfolioProdutos();_migrarGruPagSemBanco();_resgatarContatosLocais();_limparPortfolioDuplicados();
+  _limpezaDadosV1();_migrarEtapasV2();_migrarProdutoIAHub();_ligarPortfolioProdutos();_migrarGruPagSemBanco();_resgatarContatosLocais();_limparPortfolioDuplicados();_garantirPortfolioCanonicos();
   setupMain();showScreen('main');showTab('rede');_lembreteLogin();
   _vigiarVersao();
   return true;
@@ -4713,6 +4713,30 @@ function _limparPortfolioDuplicados(){
   });
   portfolio.splice(0,portfolio.length,...portfolio.filter(p=>!loserIds.has(p.id)));
   config.portfolioLimpoV1=new Date().toISOString();
+}
+
+// Garante que os 8 negócios canônicos existam no Portfólio, criando os que sumiram
+function _garantirPortfolioCanonicos(){
+  if(config.portfolioCanonicoV1)return;
+  const CANONICOS=[
+    'Sicoob RJ','Grupag','BIdaTX Revisão de Créditos Tributários',
+    'BIdaTX Transação Tributária','BIdaTX Consultoria Reforma Tributária',
+    'Hub Energia','Empréstimo Grupag','Novos Negócios (intermediação)',
+  ];
+  function norm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ').trim();}
+  let criados=0;
+  CANONICOS.forEach(nome=>{
+    const mn=norm(nome);
+    const jaExiste=portfolio.some(p=>{const pn=norm(p.nome);return pn===mn||pn.includes(mn)||mn.includes(pn);});
+    if(jaExiste)return;
+    // Busca produto existente na matriz pelo nome
+    const prod=config.comissoes&&config.comissoes.find(c=>{const cn=norm(c.produto||'');return cn===mn||cn.includes(mn)||mn.includes(cn);});
+    const novoCard={id:Date.now()+criados,nome,cnpj:'',razaoSocial:'',nomeContato:'',tipo:'Próprio',comissaoNegociada:prod&&prod.taxa||0,responsavelId:null,clienteIdeal:'',descricao:'',produtoId:prod?prod.id:null,criado:new Date().toLocaleDateString('pt-BR')};
+    if(!prod)_portSincProduto(novoCard,true); // cria entrada na matriz se não existe
+    portfolio.push(novoCard);
+    criados++;
+  });
+  config.portfolioCanonicoV1=new Date().toISOString();
 }
 
 // GruPag: o valor lançado já é o que entra na BIdaTX (não há metade do banco, como no Sicoob).
